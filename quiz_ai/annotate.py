@@ -832,6 +832,64 @@ class _Located:
 
 OCR_FLAG_TEXT = "Lecture difficile (à vérifier)"
 
+# Cover "Score" table: normalized (top-left) position of the Score-column cells,
+# measured on the printed cover. Rows: Connaissances, Analyse, Programmation,
+# Total. The layout is identical on every copy; the cells are large enough to
+# absorb the small per-scan skew.
+COVER_SCORE_X_NORM = 0.622
+COVER_SCORE_ROW_Y_NORM = (0.498, 0.520, 0.542, 0.564)
+COVER_SCORE_FONTSIZE = 12
+
+
+def section_obtained_from_grades(grades: Dict[str, object]) -> List[Optional[float]]:
+    """
+    Sum awarded points per exam section for the cover Score table.
+
+    Questions are grouped by the leading number of their ``label`` (``1(a)`` →
+    section 1, …). Returns ``[sec1, sec2, sec3, total]`` (obtained points), with
+    ``None`` for a section that has no graded question.
+    """
+    sums: Dict[int, float] = {}
+    questions = grades.get("questions") if isinstance(grades, dict) else None
+    for q in questions or []:
+        if not isinstance(q, dict):
+            continue
+        label = str(q.get("label") or "")
+        head = label.split("(")[0].strip()
+        if not head.isdigit():
+            continue
+        try:
+            awarded = float(q.get("awarded_points") or 0.0)
+        except (TypeError, ValueError):
+            awarded = 0.0
+        sums[int(head)] = sums.get(int(head), 0.0) + awarded
+
+    rows: List[Optional[float]] = [sums.get(i) for i in (1, 2, 3)]
+    total = sum(v for v in sums.values()) if sums else None
+    rows.append(total)
+    return rows
+
+
+def _cover_score_items(page_w_mm: float, page_h_mm: float, scores: List[Optional[float]]) -> List[MarkItem]:
+    """Build the Score-column marks for the cover table."""
+    items: List[MarkItem] = []
+    x_mm = COVER_SCORE_X_NORM * page_w_mm
+    for i, value in enumerate(scores[: len(COVER_SCORE_ROW_Y_NORM)]):
+        if value is None:
+            continue
+        y_mm = page_h_mm * (1.0 - COVER_SCORE_ROW_Y_NORM[i]) - 1.5
+        items.append(
+            MarkItem(
+                kind="mark",
+                x_mm=x_mm,
+                y_mm=y_mm,
+                text=_format_points(round(float(value) * 2.0) / 2.0),
+                fontsize=COVER_SCORE_FONTSIZE,
+                align="center",
+            )
+        )
+    return items
+
 
 def _items_for_margin(
     fb: Feedback,
@@ -987,6 +1045,7 @@ def annotate_pdf_located(
     feedback: Iterable[Dict[str, object]] | Iterable[Feedback],
     *,
     overall_points: Optional[Tuple[float, float]] = None,
+    cover_scores: Optional[List[Optional[float]]] = None,
     font_path: Optional[Path] = None,
     check_icon: Path = Path("assets/glyphs/check.svg"),
     cross_icon: Path = Path("assets/glyphs/cross.svg"),
@@ -994,6 +1053,9 @@ def annotate_pdf_located(
     """
     Annotate ``pdf_input`` with feedback in each page's LEFT margin, anchored on
     the printed question number (no anchors required).
+
+    ``cover_scores`` (``[sec1, sec2, sec3, total]`` obtained points) fills the
+    Score column of the cover table on page 0.
 
     The ``analysis`` JSON must have been produced in *located* mode so that each
     item carries ``json.location = {page_index, marker_y}``. Feedback (status,
@@ -1045,10 +1107,13 @@ def annotate_pdf_located(
             page_w_mm = page.rect.width * PT_TO_MM
             page_h_mm = page.rect.height * PT_TO_MM
             items: List[OverlayItem] = []
-            if pno == 0 and overall_points:
-                stamp = _grade_stamp_item(page_w_mm, page_h_mm, overall_points)
-                if stamp:
-                    items.append(stamp)
+            if pno == 0:
+                if overall_points:
+                    stamp = _grade_stamp_item(page_w_mm, page_h_mm, overall_points)
+                    if stamp:
+                        items.append(stamp)
+                if cover_scores:
+                    items.extend(_cover_score_items(page_w_mm, page_h_mm, cover_scores))
             items.extend(items_by_page.get(pno, []))
             if not items:
                 continue

@@ -26,7 +26,7 @@ from .analysis import (
     run_analysis,
 )
 from .anchors import extract_anchors, load_anchors, save_anchors
-from .annotate import annotate_pdf, annotate_pdf_located
+from .annotate import annotate_pdf, annotate_pdf_located, section_obtained_from_grades
 from .feedback import (
     FeedbackInputs,
     build_feedback_inputs,
@@ -1218,6 +1218,7 @@ def annotate(
             analysis=analysis_data,
             feedback=feedback,
             overall_points=overall_points,
+            cover_scores=section_obtained_from_grades(grades),
         )
     elif anchors_json is not None:
         anchors_model = load_anchors(anchors_json)
@@ -1543,6 +1544,7 @@ def grade_batch(
             analysis=analysis_data,
             feedback=feedback,
             overall_points=overall_points,
+            cover_scores=section_obtained_from_grades(grades),
         )
         note = (round((obtained / total) * 5.0 + 1.0, 1) if total else 0.0)
         typer.echo(
