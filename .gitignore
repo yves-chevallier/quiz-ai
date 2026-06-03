@@ -11,3 +11,17 @@ anchors.json
 out/
 quiz_ai/assets/fonts/*.ttf
 venv/
+.venv/
+
+# Compiled C++ objects from exam asset checks
+*.o
+
+# Third-party build tooling (texsmith checkout)
+exam-build/
+
+# Generated grading outputs (contain student data)
+batch/
+te2/batch/
+
+# Scanned student submissions (student data)
+te2/2026-06-03-10-14-19.pdf

@@ -1,0 +1,408 @@
+schema_version: "1.0"
+meta:
+  title: "Travail Écrit 2"
+  subtitle: "Programmation Concurrente"
+  code: "TE2-ProgConcur"
+  author: "Prof. Yves Chevallier"
+  department: "Département des Technologies Industrielles"
+  school: "HEIG-VD"
+  date: "2026-06-03"
+  locale: "fr-CH"
+  language: "C++20"
+  directives:
+    - "Écrire votre nom et votre prénom lisiblement sur chaque page."
+    - "Écrire lisiblement, au stylo ou au crayon à papier gras."
+    - "Répondre aux questions dans les zones appropriées."
+    - "Toutes les réponses concernent le langage C++ et son standard C++20."
+  grading:
+    default_points: 1
+    negative_points: false
+    # MCQ (Problème 1): une proposition incorrecte OU manquante = erreur => tout-ou-rien.
+    # Analyse de code (Problème 2): crédit partiel selon justesse du résultat ET de la justification.
+    # Programmation (Problème 3): crédit partiel selon les barèmes (rubric) explicites.
+
+# Total: 15 (Connaissances) + 15 (Analyse) + 20 (Programmation) = 50 points
+total_points: 50
+
+questions:
+  # ============================================================
+  # PROBLÈME 1 — Connaissances générales (15 × 1 pt, tout-ou-rien)
+  # Instruction: "Une proposition incorrecte ou manquante est
+  # considérée comme une erreur." => all_or_nothing.
+  # correct_choices sont des indices 1-based dans l'ordre imprimé.
+  # ============================================================
+  - id: 1
+    label: "1(a)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quel est l'intérêt de std::unique_lock par rapport à std::lock_guard ?"
+    choices:
+      - "Il acquiert plusieurs mutex simultanément en évitant l'interblocage."
+      - "Il remplace le mutex par une variable atomique."
+      - "Il permet le déverrouillage temporaire du mutex avant la fin de la portée de l'objet."
+      - "Il permet de n'avoir qu'un seul propriétaire du mutex à la fois."
+      - "Il est plus rapide que std::lock_guard pour les sections critiques très courtes."
+      - "Il est conçu pour être utilisé avec des sémaphores plutôt que des mutex."
+    correct_choices: [3]
+
+  - id: 2
+    label: "1(b)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Un algorithme dit *embarrassingly parallel* est :"
+    choices:
+      - "Un algorithme inefficace en parallèle qui doit être exécuté séquentiellement."
+      - "Un algorithme qui nécessite une synchronisation intensive entre threads."
+      - "Un algorithme conçu pour un seul thread et non parallélisable."
+      - "Un algorithme facilement parallélisable sans communication ni synchronisation entre threads."
+      - "Un algorithme particulièrement difficile à paralléliser."
+    correct_choices: [4]
+
+  - id: 3
+    label: "1(c)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Une condition de course est une situation où :"
+    choices:
+      - "Un thread attend indéfiniment pour acquérir un mutex."
+      - "Un thread est bloqué en attente d'une condition qui ne se produit jamais."
+      - "Le comportement du programme dépend de l'ordonnancement des threads."
+      - "Un thread est interrompu de manière inattendue par une exception."
+    correct_choices: [3]
+
+  - id: 4
+    label: "1(d)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Le terme *famine* (*starvation*) désigne :"
+    choices:
+      - "Un thread qui ne parvient pas à accéder à une ressource partagée."
+      - "Un thread qui ne peut pas générer d'appels systèmes."
+      - "Un thread interrompu de manière inattendue par une exception."
+      - "Un thread en attente d'une condition qui ne se produit jamais."
+    correct_choices: [1]
+
+  - id: 5
+    label: "1(e)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quel est le rôle de notify_all dans le contexte des variables conditionnelles ?"
+    choices:
+      - "Permet de mieux gérer les exceptions."
+      - "Permet d'interrompre tous les threads."
+      - "Déclenche une exception dans tous les threads."
+      - "Envoie un signal système via un tube."
+      - "Permet de réveiller tous les threads en attente sur cet objet."
+    correct_choices: [5]
+
+  - id: 6
+    label: "1(f)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Un processus zombie est un processus qui :"
+    choices:
+      - "Est en cours d'exécution mais ne répond pas aux signaux."
+      - "Est en attente d'une ressource partagée."
+      - "A terminé son exécution mais dont le parent n'a pas encore récupéré le code de retour."
+      - "Est bloqué en attente d'une condition qui ne se produit jamais."
+      - "Est infecté par le Ophiocordyceps."
+    correct_choices: [3]
+
+  - id: 7
+    label: "1(g)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quelles affirmations sont correctes concernant OpenMP ?"
+    choices:
+      - "Elle permet de gérer les exceptions."
+      - "Elle permet de paralléliser des boucles et des sections de code."
+      - "Elle optimise la répartition sur les cœurs lors de l'utilisation de std::thread."
+      - "Elle permet la réception de signaux système au sein des threads."
+      - "Sa syntaxe est basée sur des pragma."
+    correct_choices: [2, 5]
+
+  - id: 8
+    label: "1(h)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Qu'est-ce qui est vrai concernant la mémoire cache dans les systèmes multiprocesseurs ?"
+    choices:
+      - "Chaque cœur possède généralement sa propre mémoire cache L1."
+      - "L1 est partagée entre tous les cœurs."
+      - "L3 est plus grande que L1 mais plus lente."
+      - "L2 est directement interfacée avec la RAM."
+      - "Le faux-partage peut survenir quand des données de threads différents partagent la même ligne de cache."
+      - "La mémoire cache est non volatile."
+    correct_choices: [1, 3, 5]
+
+  - id: 9
+    label: "1(i)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Qu'est-ce qu'un future en programmation concurrente ?"
+    choices:
+      - "Une nouvelle version d'un programme."
+      - "Une variable partagée entre plusieurs threads."
+      - "Un moyen de récupérer le résultat d'une tâche asynchrone."
+      - "Un outil de débogage."
+      - "Un type de mutex."
+      - "La résultante d'une promesse."
+      - "Ce que Emmet Lathrop Brown ramène à Marty McFly en 1985."
+    correct_choices: [3, 6]
+
+  - id: 10
+    label: "1(j)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quelle est la meilleure définition de std::barrier en C++20 ?"
+    choices:
+      - "Un type de mutex permettant à un seul thread d'accéder à une ressource à la fois."
+      - "Un outil de débogage pour détecter les conditions de course."
+      - "Un mécanisme de communication inter-processus."
+      - "Un mécanisme de synchronisation où un groupe de threads attend que tous aient atteint un point de rendez-vous."
+    correct_choices: [4]
+
+  - id: 11
+    label: "1(k)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Sous Linux, quel appel système est utilisé en priorité pour traiter les exclusions mutuelles ?"
+    choices:
+      - "sem_wait"
+      - "shm_open"
+      - "pthread_spin_lock"
+      - "futex"
+      - "fork"
+      - "mutex"
+      - "fcntl"
+      - "clone"
+    correct_choices: [4]
+
+  - id: 12
+    label: "1(l)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quels avantages std::jthread apporte-t-il par rapport à std::thread ?"
+    choices:
+      - "Il rejoint automatiquement le thread lors de sa destruction (RAII)."
+      - "Il est compatible avec Java, d'où son nom."
+      - "Il prend en charge l'annulation coopérative via std::stop_token."
+      - "Il garantit l'exécution sur un cœur dédié."
+      - "Il interrompt brutalement le thread au moment de sa destruction."
+    correct_choices: [1, 3]
+
+  - id: 13
+    label: "1(m)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quels sont les principaux problèmes de performances des programmes multithreadés sur données partagées ?"
+    choices:
+      - "Le faux-partage (*false sharing*)."
+      - "Une mauvaise prédiction de branchement."
+      - "La loi d'Amdahl (le gain est limité par la partie séquentielle)."
+      - "La présence de nombreuses sections critiques protégées par des mutex."
+      - "L'utilisation excessive de boucles."
+      - "L'utilisation d'un thread pool basé sur std::hardware_concurrency."
+    correct_choices: [1, 3, 4]
+
+  - id: 14
+    label: "1(n)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Quel appel système duplique le processus courant et retourne le PID de l'enfant au parent et 0 à l'enfant ?"
+    choices:
+      - "exec()"
+      - "fork()"
+      - "clone()"
+      - "spawn()"
+      - "thread()"
+      - "process()"
+    correct_choices: [2]
+
+  - id: 15
+    label: "1(o)"
+    type: multiple_choice
+    points: 1
+    all_or_nothing: true
+    question: "Que fait un join sur un thread en C++ ?"
+    choices:
+      - "Il vérifie si le thread est encore en vie sans le bloquer."
+      - "Il interrompt le thread de manière asynchrone."
+      - "Il détache le thread, permettant son exécution indépendante."
+      - "Il attend que le thread se termine."
+      - "Il redémarre le thread depuis le début de sa fonction."
+    correct_choices: [4]
+
+  # ============================================================
+  # PROBLÈME 2 — Analyse de code (5 × 3 pts, crédit partiel)
+  # Attendu: résultat/sortie correct ET justification.
+  # Indication: ~1.5 pt résultat, ~1.5 pt justification (juger globalement).
+  # ============================================================
+  - id: 16
+    label: "2(a)"
+    type: open
+    points: 3
+    question: "Résultat affiché par le code (mutex + 2 threads incrémentant counter 1000 fois) ?"
+    expected_output: "2000"
+    answer: >
+      `2000` est affiché. Le mutex mtx protège l'accès à la variable partagée counter :
+      les incréments sont mutuellement exclusifs (pas de condition de course). Chaque thread
+      effectue 1000 incréments, soit 2000 au total.
+    grading_notes: >
+      Résultat exact = 2000. La justification doit mentionner la protection par le mutex
+      (exclusion mutuelle / absence de race). Résultat seul sans justification ≈ partiel.
+
+  - id: 17
+    label: "2(b)"
+    type: open
+    points: 3
+    question: "Résultat affiché (promise/future, t dort 2s, main dort 1s puis future.get()) ?"
+    expected_output: "2"
+    answer: >
+      `2` est affiché. Le thread t et le thread principal s'exécutent en parallèle : leurs
+      sommeils se chevauchent. À t=1s, future.get() bloque jusqu'à set_value(42) à t=2s.
+      Le temps total écoulé est donc ~2 secondes (et non 1+2, car les attentes sont concurrentes).
+    grading_notes: >
+      Résultat exact = 2. Justification clé : exécution concurrente / sommeils qui se chevauchent
+      / get() bloque jusqu'à set_value. Une réponse "3" (1+2) est incorrecte.
+
+  - id: 18
+    label: "2(c)"
+    type: open
+    points: 3
+    question: "Sortie du programme avec std::async(std::launch::deferred, ...) ?"
+    expected_output: |
+      bar
+      foo
+      baz
+    answer: >
+      Sortie:
+      bar / foo / baz (dans cet ordre).
+      Avec std::launch::deferred la tâche n'est pas lancée dans un autre thread : elle est
+      exécutée paresseusement dans le thread appelant au moment du premier f.get(). Le sleep_for
+      ne déclenche aucun calcul ; "bar" s'affiche d'abord, puis f.get() exécute la lambda qui
+      affiche "foo", puis la valeur "baz".
+    grading_notes: >
+      Ordre attendu : bar, foo, baz. Justification clé : deferred => exécution paresseuse dans
+      le thread appelant lors de get(), pas de thread séparé.
+
+  - id: 19
+    label: "2(d)"
+    type: open
+    points: 3
+    question: "Quel problème comporte le code (f1 verrouille a puis b, f2 verrouille b puis a) ? Le corriger."
+    answer: >
+      Interblocage (deadlock) : f1 acquiert a puis attend b, tandis que f2 acquiert b puis attend a
+      (attente circulaire). Correction : acquérir les deux mutex atomiquement avec std::scoped_lock(a, b),
+      ou imposer un ordre d'acquisition global identique dans les deux fonctions.
+    grading_notes: >
+      Identifier le deadlock / attente circulaire (≈ moitié des points) ET proposer une correction
+      valable (scoped_lock OU ordre d'acquisition cohérent) pour le reste.
+
+  - id: 20
+    label: "2(e)"
+    type: open
+    points: 3
+    question: "Quel risque comporte le code (ready modifié hors mutex avant notify_one) ? Le corriger."
+    answer: >
+      ready est modifié hors du mutex : (1) course de données sur ready (comportement indéfini, la
+      mise à jour peut ne pas être visible) ; (2) réveil perdu si ready=true; notify_one() s'exécute
+      entre l'évaluation du prédicat et le blocage effectif dans wait. Correction : modifier l'état
+      partagé en détenant le mutex AVANT de notifier (lock_guard autour de ready = true; puis notify).
+    grading_notes: >
+      Identifier au moins l'un des deux problèmes (data race sur ready / réveil perdu) et donner la
+      correction (modifier ready sous le mutex avant notify). Mentionner les deux + correction = total.
+
+  # ============================================================
+  # PROBLÈME 3 — Programmation (5 + 5 + 10 pts, barèmes explicites)
+  # ============================================================
+  - id: 21
+    label: "3(a)"
+    type: open
+    points: 5
+    question: "Déclarez la classe template BoundedBuffer<T> : attributs (synchronisation comprise) et signatures de push/pop."
+    answer: |
+      template <typename T>
+      class BoundedBuffer {
+          std::queue<T> queue_;
+          std::mutex mutex_;
+          std::condition_variable not_full_;
+          std::condition_variable not_empty_;
+          const std::size_t capacity_;
+      public:
+          explicit BoundedBuffer(std::size_t capacity);
+          void push(const T& value);
+          T pop();
+      };
+    rubric:
+      - { criterion: "File et capacité mémorisée", points: 1 }
+      - { criterion: "Mutex de protection", points: 1 }
+      - { criterion: "Deux variables de condition (file pleine / vide)", points: 2 }
+      - { criterion: "Signatures correctes de push / pop", points: 1 }
+
+  - id: 22
+    label: "3(b)"
+    type: open
+    points: 5
+    question: "Écrivez un main qui crée un BoundedBuffer<int>, lance 10 threads producteurs et 10 threads consommateurs."
+    answer: |
+      int main() {
+          BoundedBuffer<int> buffer(4);
+          std::vector<std::thread> producers, consumers;
+          for (int i = 0; i < 10; ++i)
+              producers.emplace_back([&] { for (int j = 0; j < N; ++j) buffer.push(j); });
+          for (int i = 0; i < 10; ++i)
+              consumers.emplace_back([&] { for (int j = 0; j < N; ++j) buffer.pop(); });
+          for (auto& t : producers) t.join();
+          for (auto& t : consumers) t.join();
+      }
+    rubric:
+      - { criterion: "Création du buffer et des threads (10 producteurs + 10 consommateurs)", points: 1 }
+      - { criterion: "Producteur / consommateur cohérents (push / pop)", points: 2 }
+      - { criterion: "join des threads", points: 2 }
+    grading_notes: >
+      Le barème source totalise 4 points (1/1/1) sur 5 ; redistribué ici sur 5 (création 1,
+      cohérence producteur/consommateur 2, join 2). Tolérer 10 threads exactement ou une boucle.
+
+  - id: 23
+    label: "3(c)"
+    type: open
+    points: 10
+    question: "Implémentez push et pop de façon bloquante et exemptes de condition de course."
+    answer: |
+      void push(const T& value) {
+          std::unique_lock<std::mutex> lock(mutex_);
+          not_full_.wait(lock, [&] { return queue_.size() < capacity_; });
+          queue_.push(value);
+          not_empty_.notify_one();
+      }
+      T pop() {
+          std::unique_lock<std::mutex> lock(mutex_);
+          not_empty_.wait(lock, [&] { return !queue_.empty(); });
+          T value = queue_.front();
+          queue_.pop();
+          not_full_.notify_one();
+          return value;
+      }
+    rubric:
+      - { criterion: "Verrouillage via std::unique_lock", points: 2 }
+      - { criterion: "push attend sur un prédicat « non pleine »", points: 3 }
+      - { criterion: "pop attend sur un prédicat « non vide »", points: 3 }
+      - { criterion: "Notification de l'autre condition après modification", points: 2 }
+    grading_notes: >
+      Le barème source totalise 7 points (1/2/2/2) ; redistribué ici sur 10 (2/3/3/2).
+      Le wait DOIT utiliser un prédicat (lambda) pour être exempt de réveils intempestifs.

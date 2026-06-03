@@ -19,13 +19,14 @@ from rich.table import Table
 from rich.text import Text
 
 from .analysis import (
+    LOCATED_PROMPT_PATH,
     PROMPT_PATH,
     analysis_output_schema,
     load_or_extract_anchors,
     run_analysis,
 )
 from .anchors import extract_anchors, load_anchors, save_anchors
-from .annotate import annotate_pdf
+from .annotate import annotate_pdf, annotate_pdf_located
 from .feedback import (
     FeedbackInputs,
     build_feedback_inputs,
@@ -54,6 +55,7 @@ from .report import (
     summarise_grade,
     write_summary_csv,
 )
+from .split import split_pdf
 from .utils import ensure_directory, read_json, write_json
 
 try:
@@ -1178,9 +1180,18 @@ def annotate(
         ),
     ],
     anchors_json: Annotated[
-        Path,
-        typer.Option("-a", "--anchors", help="Anchors JSON file.", exists=True, readable=True),
-    ],
+        Optional[Path],
+        typer.Option("-a", "--anchors", help="Anchors JSON file (anchor-based mode).", exists=True, readable=True),
+    ] = None,
+    analysis_json: Annotated[
+        Optional[Path],
+        typer.Option(
+            "--analysis",
+            help="Analysis JSON produced in located mode (coordinate-based mode).",
+            exists=True,
+            readable=True,
+        ),
+    ] = None,
     pdf_output: Annotated[
         Path,
         typer.Argument(
@@ -1191,18 +1202,34 @@ def annotate(
 ) -> None:
     """
     Produce an annotated PDF from the LLM corrections.
+
+    Two placement modes are supported: pass ``--anchors`` to use hyperref anchor
+    coordinates, or ``--analysis`` (an analysis JSON produced in located mode) to
+    place feedback in the free-space boxes the vision model chose.
     """
-    anchors_model = load_anchors(anchors_json)
     grades = read_json(grades_json)
     feedback, overall_points = _build_feedback_payload(grades)
 
-    annotate_pdf(
-        pdf_input=pdf_input,
-        pdf_output=pdf_output,
-        anchors=anchors_model,
-        feedback=feedback,
-        overall_points=overall_points,
-    )
+    if analysis_json is not None:
+        analysis_data = read_json(analysis_json)
+        annotate_pdf_located(
+            pdf_input=pdf_input,
+            pdf_output=pdf_output,
+            analysis=analysis_data,
+            feedback=feedback,
+            overall_points=overall_points,
+        )
+    elif anchors_json is not None:
+        anchors_model = load_anchors(anchors_json)
+        annotate_pdf(
+            pdf_input=pdf_input,
+            pdf_output=pdf_output,
+            anchors=anchors_model,
+            feedback=feedback,
+            overall_points=overall_points,
+        )
+    else:
+        raise typer.BadParameter("Provide either --anchors or --analysis to locate annotations.")
     typer.echo(f"Annotated PDF generated → {pdf_output}")
 
 
@@ -1337,3 +1364,190 @@ def grade(
             overall_points=overall_points,
         )
         typer.echo(f"Annotated PDF generated → {annotated_path}")
+
+
+def _slugify_name(name: str, fallback: str) -> str:
+    """Turn a student name into a filesystem-friendly slug."""
+    cleaned = "".join(ch if ch.isalnum() or ch in " -_" else " " for ch in (name or ""))
+    parts = cleaned.split()
+    slug = "-".join(parts).lower()
+    return slug or fallback
+
+
+@app.command()
+def split(
+    scan_pdf: Annotated[
+        Path,
+        typer.Argument(help="Bundled scan PDF holding several student copies.", exists=True, readable=True),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("-o", "--output", help="Directory for the per-copy PDFs.", file_okay=False),
+    ] = Path("copies"),
+    pages_per_copy: Annotated[
+        Optional[int],
+        typer.Option("-p", "--pages-per-copy", help="Number of pages in each student copy."),
+    ] = None,
+    copies: Annotated[
+        Optional[int],
+        typer.Option("-n", "--copies", help="Number of equal copies to split into."),
+    ] = None,
+) -> None:
+    """
+    Split a bundled scan into one PDF per student copy.
+    """
+    if pages_per_copy is None and copies is None:
+        raise typer.BadParameter("Provide --pages-per-copy or --copies.")
+    out_dir = ensure_directory(output)
+    packets = split_pdf(
+        scan_pdf,
+        out_dir,
+        pages_per_copy=pages_per_copy,
+        copies=copies,
+    )
+    for packet in packets:
+        typer.echo(
+            f"Copy {packet.index:02d}: pages {packet.start_page + 1}-{packet.end_page} "
+            f"({packet.page_count} p.) → {packet.pdf_path}"
+        )
+    typer.echo(f"{len(packets)} copies written → {out_dir}")
+
+
+@app.command("grade-batch")
+def grade_batch(
+    scan_pdf: Annotated[
+        Path,
+        typer.Argument(help="Bundled scan PDF holding every student copy.", exists=True, readable=True),
+    ],
+    quiz_yaml: Annotated[
+        Path,
+        typer.Option("-q", "--quiz", help="YAML solution file.", exists=True, readable=True),
+    ],
+    output: Annotated[
+        Path,
+        typer.Option("-o", "--output", help="Output directory."),
+    ] = Path("batch"),
+    pages_per_copy: Annotated[
+        Optional[int],
+        typer.Option("-p", "--pages-per-copy", help="Pages per student copy."),
+    ] = None,
+    copies: Annotated[
+        Optional[int],
+        typer.Option("-n", "--copies", help="Number of equal copies."),
+    ] = None,
+    only: Annotated[
+        Optional[str],
+        typer.Option("--only", help="Comma-separated 1-based copy indices to process (e.g. '1' or '2,3')."),
+    ] = None,
+    model: Annotated[
+        str,
+        typer.Option("--model", help="Claude vision model for the analysis pass."),
+    ] = DEFAULT_VISION_MODEL,
+    grading_model: Annotated[
+        str,
+        typer.Option("--grading-model", help="Claude model for the grading pass."),
+    ] = DEFAULT_GRADING_MODEL,
+) -> None:
+    """
+    Full batch pipeline: split a multi-student scan, then analyse, grade, and
+    annotate each copy (LLM-located annotations, one annotated PDF per student).
+    """
+    if pages_per_copy is None and copies is None:
+        raise typer.BadParameter("Provide --pages-per-copy or --copies.")
+
+    base_dir = ensure_directory(output)
+    copies_dir = ensure_directory(base_dir / "copies")
+    annotated_dir = ensure_directory(base_dir / "annotated")
+
+    packets = split_pdf(scan_pdf, copies_dir, pages_per_copy=pages_per_copy, copies=copies)
+    typer.echo(f"Split into {len(packets)} copies.")
+
+    if only:
+        try:
+            wanted = {int(token) for token in only.split(",") if token.strip()}
+        except ValueError as exc:
+            raise typer.BadParameter("--only must be comma-separated integers.") from exc
+        packets = [p for p in packets if p.index in wanted]
+        typer.echo(f"Processing only copies: {sorted(p.index for p in packets)}")
+
+    solution = load_solution(quiz_yaml)
+    points_mapping = solution_points_map(solution)
+    labels_map = {qid: entry.get("label", "") for qid, entry in solution.questions.items()}
+    client = build_client()
+
+    for packet in packets:
+        copy_dir = ensure_directory(base_dir / f"copy_{packet.index:02d}")
+        typer.echo(f"\n[Copy {packet.index:02d}] {packet.pdf_path.name} — analysing…")
+        run_analysis(
+            responses_pdf=packet.pdf_path,
+            anchors=None,
+            output_dir=copy_dir,
+            client=client,
+            model=model,
+            prompt_path=LOCATED_PROMPT_PATH,
+            located=True,
+        )
+        analysis_json = copy_dir / "analysis.json"
+        analysis_data = read_json(analysis_json)
+
+        typer.echo(f"[Copy {packet.index:02d}] grading…")
+        grades = run_grading(
+            analysis=analysis_data,
+            solution=solution,
+            client=client,
+            model=grading_model,
+        )
+
+        # Normalise points and recompute the overall score from the rubric.
+        for entry in grades.get("questions", []):
+            if not isinstance(entry, dict):
+                continue
+            try:
+                qid = int(entry.get("id"))
+            except (TypeError, ValueError):
+                continue
+            max_points = float(points_mapping.get(qid, 0.0))
+            try:
+                ratio = max(0.0, min(1.0, float(entry.get("awarded_ratio", 0.0))))
+            except (TypeError, ValueError):
+                ratio = 0.0
+            entry["max_points"] = max_points
+            entry["awarded_ratio"] = ratio
+            entry["awarded_points"] = round(max_points * ratio, 4)
+            if not str(entry.get("label") or "").strip():
+                entry["label"] = labels_map.get(qid) or f"Question {qid}"
+
+        obtained, total = compute_points_from_grades(grades, solution)
+        percentage = (obtained / total * 100.0) if total else 0.0
+        score_block = grades.get("score") if isinstance(grades.get("score"), dict) else {}
+        score_block["points_obtained"] = round(obtained, 4)
+        score_block["points_total"] = round(total, 4)
+        score_block["percentage"] = round(percentage, 2)
+        grades["score"] = score_block
+        grades["_points_obtained"] = round(obtained, 4)
+        grades["_points_total"] = round(total, 4)
+        grades["_source_pdf"] = str(packet.pdf_path)
+
+        grading_json = copy_dir / "grading.json"
+        write_json(grading_json, grades)
+
+        meta = analysis_data.get("metadata") if isinstance(analysis_data, dict) else {}
+        student_name = str((meta or {}).get("student_name") or "").strip()
+        slug = _slugify_name(student_name, f"copy-{packet.index:02d}")
+        annotated_path = annotated_dir / f"{packet.index:02d}-{slug}-annotated.pdf"
+
+        feedback, overall_points = _build_feedback_payload(grades)
+        annotate_pdf_located(
+            pdf_input=packet.pdf_path,
+            pdf_output=annotated_path,
+            analysis=analysis_data,
+            feedback=feedback,
+            overall_points=overall_points,
+        )
+        note = (round((obtained / total) * 5.0 + 1.0, 1) if total else 0.0)
+        typer.echo(
+            f"[Copy {packet.index:02d}] {student_name or '(name?)'}: "
+            f"{obtained:.1f}/{total:.0f} pts ({percentage:.0f}%, note {note}) → {annotated_path.name}"
+        )
+
+    typer.echo(f"\nAnnotated PDFs → {annotated_dir}")

@@ -1,0 +1,37 @@
+title: Travail Écrit 2
+subtitle: Programmation Concurrente
+author: Prof. Yves Chevallier
+date: 2026-06-03
+language: fr
+exam:
+  type: TE
+  department: Département des Technologies Industrielles
+  school: HEIG-VD
+  course: ProgConcur
+  logo: heig-vd
+  fillin-style: dotted
+  version: git
+  duration: 90 # minutes
+  rules:
+    - Écrire votre **nom** et votre **prénom** lisiblement sur chaque page.
+    - Écrire **lisiblement**, au stylo ou au crayon à papier gras.
+    - Répondre aux questions dans les zones appropriées.
+    - Relire toutes vos réponses avant de rendre votre travail.
+    - Vérifier que vous n'avez pas oublié de compléter une page de l'examen.
+    - Rendre toutes les feuilles, une feuille par problème.
+    - Rendre toutes les feuilles de brouillon.
+    - Les réponses données sur les feuilles de brouillon **ne sont ni acceptées ni corrigées**.
+    - Aucun moyen de communication autorisé.
+    - Toutes les réponses concernent le langage C++ et son standard C++20.
+typesetting:
+  paragraph:
+    indent: none
+    spacing: 1.1em
+press:
+  paper:
+    margin:
+      top: 12mm
+      left: 2.4cm
+      right: 2.4cm
+      bottom: 2.4cm
+    marks: false

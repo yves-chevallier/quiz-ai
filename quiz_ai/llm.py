@@ -150,6 +150,7 @@ def complete_json(
     schema: Dict[str, Any],
     max_tokens: int = DEFAULT_MAX_TOKENS,
     thinking: bool = True,
+    thinking_budget: Optional[int] = None,
     user_label: Optional[str] = None,
 ) -> tuple[Any, Dict[str, int]]:
     """
@@ -159,7 +160,16 @@ def complete_json(
     Structured outputs guarantee the response matches ``schema`` — there is no
     fragile ``json.loads`` of free-form text to fail on. The request is
     streamed so large outputs do not trip the SDK's HTTP timeout guard.
+
+    ``thinking_budget`` caps the reasoning tokens. Without it the model uses
+    *adaptive* thinking, which on a large transcription task can consume the
+    whole ``max_tokens`` budget before any JSON is emitted (the response then
+    stops on ``max_tokens`` with thinking only). A bounded budget reserves room
+    for the structured output; ``max_tokens`` must stay strictly larger.
     """
+    if thinking and thinking_budget is not None and max_tokens <= thinking_budget:
+        max_tokens = thinking_budget + DEFAULT_MAX_TOKENS
+
     kwargs: Dict[str, Any] = {
         "model": model,
         "max_tokens": max_tokens,
@@ -168,7 +178,10 @@ def complete_json(
         "output_config": {"format": {"type": "json_schema", "schema": schema}},
     }
     if thinking:
-        kwargs["thinking"] = {"type": "adaptive"}
+        if thinking_budget is not None:
+            kwargs["thinking"] = {"type": "enabled", "budget_tokens": thinking_budget}
+        else:
+            kwargs["thinking"] = {"type": "adaptive"}
     if user_label:
         kwargs["metadata"] = {"user_id": user_label}
 
@@ -177,6 +190,12 @@ def complete_json(
 
     raw_text = extract_text(message)
     if not raw_text:
+        stop_reason = getattr(message, "stop_reason", None)
+        if stop_reason == "max_tokens":
+            raise RuntimeError(
+                f"Model {model} hit max_tokens ({max_tokens}) before returning JSON "
+                "(likely spent on thinking). Lower thinking_budget or raise max_tokens."
+            )
         raise RuntimeError(f"Model {model} returned an empty response.")
     return json.loads(raw_text), usage_dict(message)
 

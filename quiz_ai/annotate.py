@@ -9,6 +9,7 @@ import re
 import urllib.parse
 import urllib.request
 import zipfile
+from xml.sax import saxutils
 from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
@@ -140,7 +141,7 @@ class Feedback:
             return None
 
         if self.awarded_points is not None and self.max_points not in (None, 0):
-            awarded = _format_points(self.awarded_points)
+            awarded = _format_points(round(self.awarded_points * 2.0) / 2.0)
             maximum = _format_points(self.max_points or 0.0)
             return f"{awarded}/{maximum}"
 
@@ -535,7 +536,11 @@ def _overlay_pdf(
                 alignment=it.align,
             )
 
-            story = [Paragraph(it.text, st)]
+            # Escape so C++ snippets (e.g. "vector<thread>", "a & b") in the
+            # feedback are not parsed as ReportLab inline markup; keep explicit
+            # line breaks.
+            safe_text = saxutils.escape(it.text).replace("\n", "<br/>")
+            story = [Paragraph(safe_text, st)]
             kif = KeepInFrame(pw, ph, story, mode=it.overflow)
             Frame(px, py, pw, ph, showBoundary=0).addFromList([kif], c)
 
@@ -645,6 +650,62 @@ def _items_from_anchors_for_page(
     return items
 
 
+def _normalize_feedback(
+    feedback: Iterable[Dict[str, object]] | Iterable[Feedback],
+) -> Dict[int, Feedback]:
+    """Normalise a feedback iterable into a mapping ``question_id -> Feedback``."""
+    fb_map: Dict[int, Feedback] = {}
+    for f in feedback:
+        if isinstance(f, Feedback):
+            fb_map[f.id] = f
+            continue
+
+        fid_raw = _get_value(f, "id")
+        if fid_raw is None:
+            raise ValueError("Feedback entry is missing required field 'id'.")
+        try:
+            fid = int(fid_raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"Invalid feedback id: {fid_raw!r}") from exc
+        status = str(_get_value(f, "status") or "").lower()
+        if status not in {"correct", "incorrect", "partial"}:
+            # Fall back to legacy boolean flags
+            legacy_correct = _get_value(f, "correct")
+            if isinstance(legacy_correct, bool):
+                status = "correct" if legacy_correct else "incorrect"
+            else:
+                status = "unknown"
+
+        awarded_points = _maybe_float(_get_value(f, "awarded_points"))
+        max_points = _maybe_float(_get_value(f, "max_points"))
+        awarded_ratio = _maybe_float(_get_value(f, "awarded_ratio"))
+
+        flags = _collect_flags(f)
+
+        comment = _summarise_comment(
+            status=status,
+            comment_text=_get_value(f, "comment"),
+            remarks=_get_value(f, "remarks"),
+            justification=_get_value(f, "justification"),
+            flags=flags,
+        )
+
+        if status == "correct" and not flags:
+            # Keep correct answers silent unless a special flag applies.
+            comment = ""
+
+        fb_map[fid] = Feedback(
+            id=fid,
+            status=status,  # type: ignore[arg-type]
+            comment=comment,
+            awarded_points=awarded_points,
+            max_points=max_points,
+            awarded_ratio=awarded_ratio,
+            flags=flags,
+        )
+    return fb_map
+
+
 def annotate_pdf(
     pdf_input: Path,
     pdf_output: Path,
@@ -686,55 +747,7 @@ def annotate_pdf(
     cross_icon = _resolve_asset_path(cross_icon)
 
     # Normalize feedback into a mapping by question id
-    fb_map: Dict[int, Feedback] = {}
-    for f in feedback:
-        if isinstance(f, Feedback):
-            fb_map[f.id] = f
-            continue
-
-        fid_raw = _get_value(f, "id")
-        if fid_raw is None:
-            raise ValueError("Feedback entry is missing required field 'id'.")
-        try:
-            fid = int(fid_raw)
-        except (TypeError, ValueError) as exc:
-            raise ValueError(f"Invalid feedback id: {fid_raw!r}") from exc
-        status = str(_get_value(f, "status") or "").lower()
-        if status not in {"correct", "incorrect", "partial"}:
-            # Fall back to legacy boolean flags
-            legacy_correct = _get_value(f, "correct")
-            if isinstance(legacy_correct, bool):
-                status = "correct" if legacy_correct else "incorrect"
-            else:
-                status = "unknown"
-
-        awarded_points = _maybe_float(_get_value(f, "awarded_points"))
-        max_points = _maybe_float(_get_value(f, "max_points"))
-        awarded_ratio = _maybe_float(_get_value(f, "awarded_ratio"))
-
-        flags = _collect_flags(f)
-
-        comment = _summarise_comment(
-            status=status,
-            comment_text=_get_value(f, "comment"),
-            remarks=_get_value(f, "remarks"),
-            justification=_get_value(f, "justification"),
-            flags=flags,
-        )
-
-        if status == "correct" and not flags:
-            # Follow requirement: keep correct answers silent unless a special flag applies.
-            comment = ""
-
-        fb_map[fid] = Feedback(
-            id=fid,
-            status=status,  # type: ignore[arg-type]
-            comment=comment,
-            awarded_points=awarded_points,
-            max_points=max_points,
-            awarded_ratio=awarded_ratio,
-            flags=flags,
-        )
+    fb_map = _normalize_feedback(feedback)
 
     doc = fitz.open(str(pdf_input))
     try:
@@ -779,6 +792,230 @@ def annotate_pdf(
             if not items:
                 continue
 
+            ov_pdf = _overlay_pdf(
+                (page.rect.width, page.rect.height),
+                items=items,
+                font_path=font_path_resolved,
+            )
+            ov = fitz.open("pdf", ov_pdf)
+            page.show_pdf_page(page.rect, ov, 0)
+            ov.close()
+
+        doc.save(str(pdf_output))
+    finally:
+        doc.close()
+
+
+# Geometry constants for left-margin (anchorless) annotation.
+MARGIN_ICON_X_MM = 1.5  # left start of the icon in the page's left margin
+MARGIN_TEXT_X_MM = 1.5  # left start of the comment column
+MARGIN_WIDTH_MM = 21.0  # comment column width (fits inside the ~24 mm left margin)
+MARGIN_ICON_SIZE_MM = 4.5
+MARGIN_TOP_PAD_MM = 1.0  # gap above the marker line
+MARGIN_BOTTOM_FRACTION = 0.93  # treat the bottom 7% of the page as footer
+
+
+@dataclass(frozen=True)
+class _Located:
+    """A question's resolved marker position on a page (normalized, top-left)."""
+
+    qid: int
+    page_index: int
+    marker_y: float  # 0 = top of page, 1 = bottom
+
+
+def _items_for_margin(
+    fb: Feedback,
+    *,
+    marker_y: float,
+    next_marker_y: float,
+    page_h_mm: float,
+    check_svg: Path,
+    cross_svg: Path,
+) -> List[OverlayItem]:
+    """
+    Build overlay items for one question, laid out in the page's LEFT margin and
+    vertically anchored on the printed question number (``marker_y``).
+
+    ``marker_y``/``next_marker_y`` use a TOP-LEFT origin; the overlay canvas uses
+    a BOTTOM-LEFT origin, so y is flipped here. ``next_marker_y`` bounds how far
+    down the comment may extend (the next question on the same page).
+    """
+    marker_y = max(0.0, min(1.0, marker_y))
+    top_mm = page_h_mm * (1.0 - marker_y)  # marker line, bottom-left origin
+    floor_mm = page_h_mm * (1.0 - min(next_marker_y, MARGIN_BOTTOM_FRACTION))
+    band_bottom_mm = min(top_mm, floor_mm + 1.0)
+
+    items: List[OverlayItem] = []
+    reserved_mm = 0.0
+
+    # Icon for fully correct / incorrect answers, top-aligned on the marker.
+    if fb.has_icon():
+        icon_path = check_svg if fb.is_correct() else cross_svg
+        icon_y = top_mm - MARGIN_ICON_SIZE_MM
+        items.append(
+            SvgItem(
+                kind="svg",
+                path=icon_path,
+                x_mm=MARGIN_ICON_X_MM,
+                y_mm=icon_y,
+                w_mm=MARGIN_ICON_SIZE_MM,
+                h_mm=MARGIN_ICON_SIZE_MM,
+                color=PEN_COLOR,
+            )
+        )
+        reserved_mm += MARGIN_ICON_SIZE_MM + 0.5
+
+    # Partial-credit score, e.g. "1/3", just below the icon.
+    score_text = fb.score_display()
+    if fb.has_partial_credit() and score_text:
+        items.append(
+            MarkItem(
+                kind="mark",
+                x_mm=MARGIN_TEXT_X_MM,
+                y_mm=top_mm - reserved_mm - 3.5,
+                text=score_text,
+                fontsize=11,
+                align="left",
+            )
+        )
+        reserved_mm += 5.0
+
+    # Comment underneath, filling the margin band down to the next question.
+    comment_text = fb.comment.strip()
+    if comment_text:
+        comment_top_mm = top_mm - reserved_mm
+        comment_h_mm = comment_top_mm - band_bottom_mm
+        if comment_h_mm > 3.0:
+            items.append(
+                TextBoxItem(
+                    kind="textbox",
+                    x_mm=MARGIN_TEXT_X_MM,
+                    y_mm=band_bottom_mm,
+                    w_mm=MARGIN_WIDTH_MM,
+                    h_mm=comment_h_mm,
+                    pad_mm=0.0,
+                    text=comment_text,
+                    fontSize=8,
+                    align=TA_LEFT,
+                    overflow="shrink",
+                )
+            )
+
+    return items
+
+
+def _locations_by_id(analysis: Dict[str, object]) -> List[_Located]:
+    """
+    Extract per-question marker positions from an analysis JSON produced in
+    *located* mode (``json.location = {page_index, marker_y}``).
+
+    Falls back to the top of a legacy ``box`` if ``marker_y`` is absent.
+    """
+    out: List[_Located] = []
+    items = analysis.get("items") if isinstance(analysis, dict) else None
+    if not isinstance(items, list):
+        return out
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        payload = item.get("json")
+        qid_raw = item.get("question_id")
+        location = None
+        if isinstance(payload, dict):
+            location = payload.get("location")
+            if qid_raw is None:
+                qid_raw = payload.get("id")
+        if not isinstance(location, dict):
+            continue
+        marker_y = location.get("marker_y")
+        if not isinstance(marker_y, (int, float)):
+            box = location.get("box")
+            marker_y = box.get("y") if isinstance(box, dict) else None
+        if not isinstance(marker_y, (int, float)):
+            continue
+        page_index = location.get("page_index")
+        if not isinstance(page_index, int):
+            page_index = item.get("page_index")
+        try:
+            qid = int(qid_raw)  # type: ignore[arg-type]
+            page_index = int(page_index)
+        except (TypeError, ValueError):
+            continue
+        out.append(_Located(qid=qid, page_index=page_index, marker_y=float(marker_y)))
+    return out
+
+
+def annotate_pdf_located(
+    pdf_input: Path,
+    pdf_output: Path,
+    analysis: Dict[str, object],
+    feedback: Iterable[Dict[str, object]] | Iterable[Feedback],
+    *,
+    overall_points: Optional[Tuple[float, float]] = None,
+    font_path: Optional[Path] = None,
+    check_icon: Path = Path("assets/glyphs/check.svg"),
+    cross_icon: Path = Path("assets/glyphs/cross.svg"),
+) -> None:
+    """
+    Annotate ``pdf_input`` with feedback in each page's LEFT margin, anchored on
+    the printed question number (no anchors required).
+
+    The ``analysis`` JSON must have been produced in *located* mode so that each
+    item carries ``json.location = {page_index, marker_y}``. Feedback (status,
+    score, comment) is matched to questions by id.
+    """
+    font_path_resolved = _resolve_font_path(font_path)
+    check_icon = _resolve_asset_path(check_icon)
+    cross_icon = _resolve_asset_path(cross_icon)
+
+    fb_map = _normalize_feedback(feedback)
+    located = _locations_by_id(analysis)
+
+    # Group markers per page and order them top → bottom so each comment can be
+    # bounded by the next question on the same page.
+    by_page: Dict[int, List[_Located]] = {}
+    for loc in located:
+        by_page.setdefault(loc.page_index, []).append(loc)
+    for page_locs in by_page.values():
+        page_locs.sort(key=lambda m: m.marker_y)
+
+    doc = fitz.open(str(pdf_input))
+    try:
+        items_by_page: Dict[int, List[OverlayItem]] = {}
+        for page_index, page_locs in by_page.items():
+            if page_index < 0 or page_index >= len(doc):
+                continue
+            page = doc[page_index]
+            page_h_mm = page.rect.height * PT_TO_MM
+            for i, loc in enumerate(page_locs):
+                fb = fb_map.get(loc.qid)
+                if fb is None:
+                    continue
+                next_y = page_locs[i + 1].marker_y if i + 1 < len(page_locs) else 1.0
+                margin_items = _items_for_margin(
+                    fb,
+                    marker_y=loc.marker_y,
+                    next_marker_y=next_y,
+                    page_h_mm=page_h_mm,
+                    check_svg=check_icon,
+                    cross_svg=cross_icon,
+                )
+                if margin_items:
+                    items_by_page.setdefault(page_index, []).extend(margin_items)
+
+        for pno in range(len(doc)):
+            page = doc[pno]
+            page_w_mm = page.rect.width * PT_TO_MM
+            page_h_mm = page.rect.height * PT_TO_MM
+            items: List[OverlayItem] = []
+            if pno == 0 and overall_points:
+                stamp = _grade_stamp_item(page_w_mm, page_h_mm, overall_points)
+                if stamp:
+                    items.append(stamp)
+            items.extend(items_by_page.get(pno, []))
+            if not items:
+                continue
             ov_pdf = _overlay_pdf(
                 (page.rect.width, page.rect.height),
                 items=items,

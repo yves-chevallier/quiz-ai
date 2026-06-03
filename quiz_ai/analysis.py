@@ -29,6 +29,8 @@ from .llm import (
 from .utils import ensure_directory, write_json
 
 PROMPT_PATH = Path(__file__).resolve().parent / "assets" / "prompts" / "analysis.prompt.md"
+# Prompt used when annotation coordinates must be produced alongside the analysis.
+LOCATED_PROMPT_PATH = Path(__file__).resolve().parent / "assets" / "prompts" / "analysis.located.prompt.md"
 # Kept for backward compatibility with callers that still pass a title prompt.
 TITLE_PROMPT_PATH = Path(__file__).resolve().parent / "assets" / "prompts" / "title_page.prompt.md"
 
@@ -202,6 +204,7 @@ def run_analysis(
     user_label: Optional[str] = None,
     progress: Optional[ProgressCallback] = None,
     max_tokens: int = DEFAULT_MAX_TOKENS,
+    located: bool = False,
     # Accepted for backward compatibility; ignored now that there is no crop.
     title_prompt_path: Optional[Path] = None,
     dpi: Optional[int] = None,
@@ -286,11 +289,24 @@ def run_analysis(
         "printed question numbers as ids, and describe the visible marks and "
         "handwriting for each. Do not crop or skip any question."
     )
+    if located:
+        instruction += (
+            " Number the questions with GLOBAL integer ids in printed order "
+            "(1, 2, 3, …) regardless of the per-problem letter labels, and put "
+            "the printed label (e.g. '1(a)') in the `label` field. For every "
+            "question also return a `location`: the zero-based `page_index` of "
+            "the page holding the question's printed number, and `marker_y`, "
+            "the vertical position of that printed number/label as a fraction "
+            "of page height from the TOP (0..1). marker_y must line up with the "
+            "question's `(x)` label, not the answer or blank space below it."
+        )
     if expected_question_ids:
         instruction += (
             f" The quiz is expected to contain {len(expected_question_ids)} "
             f"questions (ids {expected_question_ids[0]}..{expected_question_ids[-1]})."
         )
+
+    response_schema = analysis_response_schema_located() if located else analysis_response_schema()
 
     content = [
         pdf_document_block(responses_pdf),
@@ -299,13 +315,17 @@ def run_analysis(
 
     emit("question:request", {"position": 0, "total": len(expected_question_ids)})
 
+    # Bound the reasoning so the model never spends the whole budget thinking
+    # and leaves no room for the (large) structured transcription.
+    analysis_max_tokens = max(max_tokens, 48000)
     parsed, usage = complete_json(
         client,
         model=model,
         system=prompt_text,
         content=content,
-        schema=analysis_response_schema(),
-        max_tokens=max_tokens,
+        schema=response_schema,
+        max_tokens=analysis_max_tokens,
+        thinking_budget=12000,
         user_label=user_label,
     )
 
@@ -484,6 +504,92 @@ def analysis_response_schema() -> Dict[str, Any]:
             "handwriting": {"type": "string"},
             "drawings": {"type": "string"},
             "analysis": {"type": "string"},
+        },
+    }
+    metadata_schema = {
+        "type": "object",
+        "required": [
+            "student_name",
+            "student_name_confidence",
+            "student_name_raw",
+            "notes",
+        ],
+        "additionalProperties": False,
+        "properties": {
+            "student_name": {"type": "string"},
+            "student_name_confidence": {
+                "type": "string",
+                "enum": ["high", "medium", "low", ""],
+            },
+            "student_name_raw": {"type": "string"},
+            "notes": {"type": "string"},
+        },
+    }
+    return {
+        "type": "object",
+        "required": ["student_metadata", "questions"],
+        "additionalProperties": False,
+        "properties": {
+            "student_metadata": metadata_schema,
+            "questions": {"type": "array", "items": question_schema},
+        },
+    }
+
+
+def analysis_response_schema_located() -> Dict[str, Any]:
+    """
+    Variant of :func:`analysis_response_schema` that also asks the model for a
+    printed ``label`` and an annotation ``location`` (free-space box) per
+    question, so the annotated PDF can be produced without anchors.
+    """
+    choice_schema = {
+        "type": "object",
+        "required": ["text", "mark", "comment", "analysis"],
+        "additionalProperties": False,
+        "properties": {
+            "text": {"type": "string"},
+            "mark": {"type": "string"},
+            "comment": {"type": "string"},
+            "analysis": {"type": "string"},
+        },
+    }
+    # Note: structured outputs reject numeric `minimum`/`maximum` constraints, so
+    # the [0, 1] range is enforced by the prompt and clamped at render time.
+    location_schema = {
+        "type": "object",
+        "required": ["page_index", "marker_y"],
+        "additionalProperties": False,
+        "properties": {
+            "page_index": {"type": "integer"},
+            "marker_y": {"type": "number"},
+        },
+    }
+    question_schema = {
+        "type": "object",
+        "required": [
+            "id",
+            "label",
+            "page_index",
+            "kind",
+            "question_text",
+            "choices",
+            "handwriting",
+            "drawings",
+            "analysis",
+            "location",
+        ],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "integer"},
+            "label": {"type": "string"},
+            "page_index": {"type": "integer"},
+            "kind": {"type": "string", "enum": ["mcq", "fillin", "open", "other"]},
+            "question_text": {"type": "string"},
+            "choices": {"type": "array", "items": choice_schema},
+            "handwriting": {"type": "string"},
+            "drawings": {"type": "string"},
+            "analysis": {"type": "string"},
+            "location": location_schema,
         },
     }
     metadata_schema = {

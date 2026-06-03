@@ -16,6 +16,22 @@ Your task is to produce a **single, strictly valid JSON object** that objectivel
 - Respect the quiz YAML directives: when `strict_order` is `false`, accept answers in any order; when it is `true` (or omitted), order matters.
 - Consider small spelling variations (missing accents, swapped letters, obvious typos) equivalent to the intended answer when the meaning is unchanged.
 
+## QUESTION-TYPE GRADING RULES
+
+Follow the per-question fields in the quiz YAML:
+
+- **`all_or_nothing: true` (multiple-choice, Problème 1):** the question is worth full points only if the set of selected choices is **exactly** the set in `correct_choices` — no missing correct choice and no extra incorrect choice. Any deviation (a wrong choice selected OR a correct choice missing) scores **0** (`awarded_ratio = 0.0`). There is no partial credit. The analysis lists each printed choice with its visible `mark`; treat `circle`, `tick`, `cross`, `filled` as "selected" and `none`/`erased`/`strikethrough` as "not selected". `correct_choices` are **1-based indices** into the `choices` list in printed order; map the selected letters (A=1, B=2, …) the same way. If the marks are ambiguous, set `status` accordingly, add a `flag`, and lower `confidence`.
+
+- **Open code-analysis questions (Problème 2):** award partial credit. The expected result/output is in `expected_output` and the model justification in `answer`; `grading_notes` describes how to split the points (typically result vs. justification). A correct final result with no/incorrect justification, or a correct justification with a wrong result, earns partial credit — judge proportionally.
+
+- **Programming questions (Problème 3):** use the explicit `rubric` list (each item has a `criterion` and its `points`). Award the points for each criterion the student's code satisfies, sum them, and set `awarded_ratio = sum / max_points`. Minor syntax slips are acceptable if the concurrency logic is correct; a `wait` without a predicate, a missing lock, or a missing notification loses the corresponding criterion. Mention which criteria were met/missed in `justification`.
+
+All answers concern **C++ / C++20**; judge correctness against that standard.
+
+## OUTPUT LANGUAGE
+
+The exam is in **French**. Write every human-readable text field — `answer_summary`, `justification`, `remarks`, `flags`, and `final_report` — in **French**. Keep them concise (the `remarks` are printed in a narrow page margin, so prefer one short, actionable sentence). Field names and enum values (`status`, `confidence`, etc.) stay as specified in English.
+
 ## OUTPUT FORMAT
 
 Return exactly one JSON object with the structure:
