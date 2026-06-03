@@ -807,10 +807,14 @@ def annotate_pdf(
 
 
 # Geometry constants for left-margin (anchorless) annotation.
-MARGIN_ICON_X_MM = 1.5  # left start of the icon in the page's left margin
+# The exam uses a ~24 mm left margin; the question number sits at its right
+# edge. We place the icon/score in that margin *just left of the number* so the
+# mark reads as belonging to the question, and flow the comment down the margin.
+MARGIN_ICON_X_MM = 16.5  # icon left edge — its right edge lands ~3 mm before the number
+MARGIN_SCORE_X_MM = 16.5  # partial-score x, same column as the icon
 MARGIN_TEXT_X_MM = 1.5  # left start of the comment column
-MARGIN_WIDTH_MM = 21.0  # comment column width (fits inside the ~24 mm left margin)
-MARGIN_ICON_SIZE_MM = 4.5
+MARGIN_WIDTH_MM = 22.0  # comment column width (fits inside the left margin)
+MARGIN_ICON_SIZE_MM = 5.0
 MARGIN_TOP_PAD_MM = 1.0  # gap above the marker line
 MARGIN_BOTTOM_FRACTION = 0.93  # treat the bottom 7% of the page as footer
 
@@ -842,49 +846,52 @@ def _items_for_margin(
     down the comment may extend (the next question on the same page).
     """
     marker_y = max(0.0, min(1.0, marker_y))
-    top_mm = page_h_mm * (1.0 - marker_y)  # marker line, bottom-left origin
-    floor_mm = page_h_mm * (1.0 - min(next_marker_y, MARGIN_BOTTOM_FRACTION))
-    band_bottom_mm = min(top_mm, floor_mm + 1.0)
+    # `marker_y` points at the printed number's line. The overlay uses a
+    # bottom-left origin, so the line sits at this height; the icon/score are
+    # vertically *centered* on it (rather than hanging below) so they line up
+    # with the question number.
+    line_mm = page_h_mm * (1.0 - marker_y)
+    next_line_mm = page_h_mm * (1.0 - min(next_marker_y, MARGIN_BOTTOM_FRACTION))
 
     items: List[OverlayItem] = []
-    reserved_mm = 0.0
+    have_top_mark = False
 
-    # Icon for fully correct / incorrect answers, top-aligned on the marker.
+    # Icon for fully correct / incorrect answers, beside the question number.
     if fb.has_icon():
         icon_path = check_svg if fb.is_correct() else cross_svg
-        icon_y = top_mm - MARGIN_ICON_SIZE_MM
         items.append(
             SvgItem(
                 kind="svg",
                 path=icon_path,
                 x_mm=MARGIN_ICON_X_MM,
-                y_mm=icon_y,
+                y_mm=line_mm - MARGIN_ICON_SIZE_MM / 2.0,  # centered on the number line
                 w_mm=MARGIN_ICON_SIZE_MM,
                 h_mm=MARGIN_ICON_SIZE_MM,
                 color=PEN_COLOR,
             )
         )
-        reserved_mm += MARGIN_ICON_SIZE_MM + 0.5
+        have_top_mark = True
 
-    # Partial-credit score, e.g. "1/3", just below the icon.
+    # Partial-credit score, e.g. "1/3", on the marker line beside the number.
     score_text = fb.score_display()
     if fb.has_partial_credit() and score_text:
         items.append(
             MarkItem(
                 kind="mark",
-                x_mm=MARGIN_TEXT_X_MM,
-                y_mm=top_mm - reserved_mm - 3.5,
+                x_mm=MARGIN_SCORE_X_MM,
+                y_mm=line_mm - 1.6,  # text baseline roughly centered on the line
                 text=score_text,
                 fontsize=11,
                 align="left",
             )
         )
-        reserved_mm += 5.0
+        have_top_mark = True
 
     # Comment underneath, filling the margin band down to the next question.
     comment_text = fb.comment.strip()
     if comment_text:
-        comment_top_mm = top_mm - reserved_mm
+        comment_top_mm = line_mm - (MARGIN_ICON_SIZE_MM / 2.0 + 1.0 if have_top_mark else 0.0)
+        band_bottom_mm = next_line_mm + 2.0
         comment_h_mm = comment_top_mm - band_bottom_mm
         if comment_h_mm > 3.0:
             items.append(
