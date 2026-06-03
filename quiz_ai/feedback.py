@@ -9,11 +9,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence
 
-from openai import OpenAI
+import anthropic
 
 from .llm import (
-    DEFAULT_VISION_MODEL,
-    build_openai_client,
+    DEFAULT_FEEDBACK_MODEL,
+    build_client,
+    complete_text,
 )
 from .utils import read_json, write_text
 
@@ -132,8 +133,8 @@ def build_feedback_inputs(data: Dict[str, Any]) -> FeedbackInputs:
 def generate_feedback_email(
     payload: FeedbackInputs,
     *,
-    client: Optional[OpenAI] = None,
-    model: str = DEFAULT_VISION_MODEL,
+    client: Optional[anthropic.Anthropic] = None,
+    model: str = DEFAULT_FEEDBACK_MODEL,
     prompt_path: Optional[Path] = None,
     user_label: Optional[str] = None,
 ) -> str:
@@ -156,33 +157,16 @@ def generate_feedback_email(
         "improvement_topics": list(payload.improvement_topics),
     }
 
-    client = client or build_openai_client()
-    response = client.responses.create(
+    client = client or build_client()
+    text, _usage = complete_text(
+        client,
         model=model,
-        input=[
-            {
-                "role": "system",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": prompt_text,
-                    }
-                ],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {
-                        "type": "input_text",
-                        "text": json.dumps(context, ensure_ascii=False, indent=2),
-                    }
-                ],
-            },
-        ],
-        user=user_label,
+        system=prompt_text,
+        content=[{"type": "text", "text": json.dumps(context, ensure_ascii=False, indent=2)}],
+        max_tokens=2000,
+        user_label=user_label,
     )
 
-    text = getattr(response, "output_text", None) or ""
     email = text.strip()
     if not email:
         raise RuntimeError("The model did not produce any feedback text.")

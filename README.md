@@ -6,8 +6,8 @@ Quiz-AI explores how Large Language Models (LLMs) can help grade paper-based qui
 
 - **Authoring**: Teachers describe quizzes in YAML. The schema captures the text, model answers, scoring rules, and any per-question metadata needed for grading.
 - **Production**: The YAML is converted to LaTeX and compiled to PDF so it can be printed and handed out exactly as designed.
-- **Digitisation**: After the exam, all completed sheets are scanned back into a single PDF, which is then split into per-student packets and per-question crops.
-- **LLM Evaluation**: Each cropped response is sent to the configured LLM for visual analysis. The LLM produces structured observations that are later fed into a grading prompt.
+- **Digitisation**: After the exam, all completed sheets are scanned back into a single PDF, which is then split into per-student packets and analysed directly (no per-question cropping).
+- **LLM Evaluation**: The whole scanned PDF is sent to the configured Claude vision model in a single call. The model produces structured per-question observations that are later fed into a grading prompt.
 - **Grading and Reporting**: A second LLM call combines the observations, the original quiz definition, and grading rules to attribute scores, rationales, and feedback. Reports and annotated PDFs are generated to share with students.
 
 ## Why Anchors Matter
@@ -25,8 +25,8 @@ The pipeline is intentionally broken into explicit phases. Splitting the work ma
 1. **Quiz authoring (`quiz.yaml`)**: Define questions, rubrics, acceptable answers, and scoring weights in a structured format.
 2. **LaTeX conversion (`quizai latex`)**: Translate YAML to LaTeX templates so the paper exam matches the digital rubric 1:1.
 3. **Anchor extraction (`quizai anchors`)**: Generate JSON coordinates that locate every question and answer box in the final PDF. These anchors are versioned alongside the quiz source.
-4. **Scan ingestion (`quizai analysis`)**: Start from the scanned PDF, split it per student, break pages into images, and crop them using the anchors. The command can work with pre-computed anchors or infer positions directly from the source PDF, depending on the scan quality.
-5. **Per-question visual analysis**: Each cropped image is sent to the vision-capable LLM (e.g., GPT-5) to describe what the student wrote or drew. The output is stored as intermediate JSON so it can be inspected or manually corrected before grading.
+4. **Scan ingestion (`quizai analysis`)**: Start from the scanned PDF and send it directly to Claude. Anchors are optional here — they only supply the list of expected question ids for missing-question stats.
+5. **Whole-PDF visual analysis**: The scanned PDF is sent to the vision-capable Claude model (e.g., Sonnet 4.6) in a single call to describe what the student wrote or drew for every question. The structured output is stored as intermediate JSON so it can be inspected or manually corrected before grading.
 6. **Grading synthesis (`quizai grade-one` / `quizai grade`)**: Combine quiz metadata, the LLM observations, and the scoring rubric into a grading prompt. The grading LLM returns point allocations and feedback messages.
 7. **Reporting (`quizai report`, `quizai annotate`)**: Build aggregated reports (Markdown, JSON) and optional annotated PDFs that overlay feedback directly onto the scanned pages.
 
@@ -36,7 +36,7 @@ Because each stage produces artifacts on disk, you can re-run only the stages th
 
 - **Python 3.12**: Primary language for the CLI and processing scripts.
 - **Typer**: Command-line interface framework that exposes the pipeline stages as subcommands.
-- **OpenAI API**: Provides the vision and language models used for analysis and grading.
+- **Anthropic API (Claude)**: Provides the vision and language models used for analysis and grading. The analysis pass reads the whole scanned PDF directly (Claude Sonnet); grading uses Claude Opus with structured outputs.
 - **PyMuPDF, pdf2image**: Assist with PDF manipulation, page splitting, and rasterisation.
 - **ReportLab, SVGLib**: Generate annotated PDFs and vector overlays for feedback.
 - **Pydantic, PyYAML**: Validate structured data exchanged between stages.

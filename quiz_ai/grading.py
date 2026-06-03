@@ -10,9 +10,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, Iterable, Optional, Tuple
 
-from openai import OpenAI
+import anthropic
 
-from .llm import DEFAULT_VISION_MODEL, build_openai_client
+from .llm import DEFAULT_GRADING_MODEL, build_client, complete_json
 from .utils import read_yaml
 
 PROMPT_PATH = Path(__file__).resolve().parent / "assets" / "prompts" / "grading.prompt.md"
@@ -92,47 +92,114 @@ def run_grading(
     analysis: Dict[str, Any],
     solution: Solution,
     *,
-    client: Optional[OpenAI] = None,
-    model: str = DEFAULT_VISION_MODEL,
+    client: Optional[anthropic.Anthropic] = None,
+    model: str = DEFAULT_GRADING_MODEL,
     user_label: Optional[str] = None,
     prompt_path: Optional[Path] = None,
 ) -> Dict[str, Any]:
     """
     Invoke the grading LLM to evaluate the student's answers.
+
+    The grading prompt is sent as a cached system prompt (identical across every
+    copy in a class) and the response is constrained to a JSON schema, so the
+    result is guaranteed to be valid JSON.
     """
-    client = client or build_openai_client()
+    client = client or build_client()
     prompt_file = prompt_path or PROMPT_PATH
     prompt_text = prompt_file.read_text(encoding="utf-8")
     solution_text = solution.source_text or json.dumps(solution.raw, ensure_ascii=False)
-    payload = client.responses.create(
+    content = [
+        {"type": "text", "text": "Student analysis JSON:"},
+        {"type": "text", "text": json.dumps(analysis, ensure_ascii=False)},
+        {"type": "text", "text": "Official quiz YAML source:"},
+        {"type": "text", "text": solution_text},
+    ]
+    grades, _usage = complete_json(
+        client,
         model=model,
-        input=[
-            {
-                "role": "system",
-                "content": [{"type": "input_text", "text": prompt_text}],
-            },
-            {
-                "role": "user",
-                "content": [
-                    {"type": "input_text", "text": "Student analysis JSON:"},
-                    {
-                        "type": "input_text",
-                        "text": json.dumps(analysis, ensure_ascii=False),
-                    },
-                    {"type": "input_text", "text": "Official quiz YAML source:"},
-                    {
-                        "type": "input_text",
-                        "text": solution_text,
-                    },
-                ],
-            },
-        ],
-        user=user_label,
+        system=prompt_text,
+        content=content,
+        schema=grading_response_schema(),
+        max_tokens=16000,
+        user_label=user_label,
     )
-    raw_text = getattr(payload, "output_text", None)
-    if not raw_text:
-        raise RuntimeError("Grading model returned an empty response.")
-    return json.loads(raw_text)
+    return grades
+
+
+def grading_response_schema() -> Dict[str, Any]:
+    """JSON schema the grading model must satisfy (structured outputs)."""
+    question_schema = {
+        "type": "object",
+        "required": [
+            "id",
+            "label",
+            "max_points",
+            "awarded_ratio",
+            "awarded_points",
+            "status",
+            "answer_summary",
+            "justification",
+            "remarks",
+            "flags",
+            "confidence",
+        ],
+        "additionalProperties": False,
+        "properties": {
+            "id": {"type": "integer"},
+            "label": {"type": "string"},
+            "max_points": {"type": "number"},
+            "awarded_ratio": {"type": "number"},
+            "awarded_points": {"type": "number"},
+            "status": {
+                "type": "string",
+                "enum": ["correct", "partial", "incorrect", "missing", "invalid"],
+            },
+            "answer_summary": {"type": "string"},
+            "justification": {"type": "string"},
+            "remarks": {"type": "string"},
+            "flags": {"type": "array", "items": {"type": "string"}},
+            "confidence": {"type": "string", "enum": ["high", "medium", "low"]},
+        },
+    }
+    return {
+        "type": "object",
+        "required": ["student", "quiz", "questions", "score", "final_report"],
+        "additionalProperties": False,
+        "properties": {
+            "student": {
+                "type": "object",
+                "required": ["name", "identifier", "date"],
+                "additionalProperties": False,
+                "properties": {
+                    "name": {"type": "string"},
+                    "identifier": {"type": "string"},
+                    "date": {"type": "string"},
+                },
+            },
+            "quiz": {
+                "type": "object",
+                "required": ["title", "source_reference", "total_questions"],
+                "additionalProperties": False,
+                "properties": {
+                    "title": {"type": "string"},
+                    "source_reference": {"type": "string"},
+                    "total_questions": {"type": "integer"},
+                },
+            },
+            "questions": {"type": "array", "items": question_schema},
+            "score": {
+                "type": "object",
+                "required": ["points_obtained", "points_total", "percentage"],
+                "additionalProperties": False,
+                "properties": {
+                    "points_obtained": {"type": "number"},
+                    "points_total": {"type": "number"},
+                    "percentage": {"type": "number"},
+                },
+            },
+            "final_report": {"type": "string"},
+        },
+    }
 
 
 def compute_points_from_grades(

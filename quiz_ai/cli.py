@@ -42,7 +42,12 @@ from .grading import (
     solution_points_map,
 )
 from .latex import write_latex_from_yaml
-from .llm import DEFAULT_VISION_MODEL, build_openai_client
+from .llm import (
+    DEFAULT_FEEDBACK_MODEL,
+    DEFAULT_GRADING_MODEL,
+    DEFAULT_VISION_MODEL,
+    build_client,
+)
 from .report import (
     GradeSummary,
     build_markdown_report,
@@ -549,12 +554,8 @@ def analysis(
     ] = None,
     model: Annotated[
         str,
-        typer.Option("--model", help="OpenAI vision model to call."),
+        typer.Option("--model", help="Claude vision model to call."),
     ] = DEFAULT_VISION_MODEL,
-    dpi: Annotated[
-        int,
-        typer.Option("--dpi", min=60, max=600, help="Rendering DPI for PDF rasterisation."),
-    ] = 220,
     prompt_path: Annotated[
         Optional[Path],
         typer.Option(
@@ -595,15 +596,19 @@ def analysis(
         raise typer.BadParameter(f"PDF not found or unreadable: {responses_pdf}")
 
     out_dir = ensure_directory(output)
-    try:
-        anchors_model = load_or_extract_anchors(
-            anchors_path=anchors_path,
-            source_pdf=source_pdf,
-        )
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+    # Anchors are optional now: they only provide the list of expected question
+    # ids (for missing-question stats). Analysis reads the PDF directly.
+    anchors_model = None
+    if anchors_path or source_pdf:
+        try:
+            anchors_model = load_or_extract_anchors(
+                anchors_path=anchors_path,
+                source_pdf=source_pdf,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
 
-    client = build_openai_client()
+    client = build_client()
     analysis_path = out_dir / "analysis.json"
     console = typer_console
     progress_reporter = RichAnalysisProgress(console=console)
@@ -616,9 +621,7 @@ def analysis(
                 output_dir=out_dir,
                 client=client,
                 model=model,
-                dpi=dpi,
                 prompt_path=prompt_path or PROMPT_PATH,
-                title_prompt_path=title_prompt_path,
                 progress=progress_reporter,
             )
     except KeyboardInterrupt as exc:
@@ -716,8 +719,8 @@ def grading(
     ] = Path("out"),
     model: Annotated[
         str,
-        typer.Option("--model", help="OpenAI model to use for grading."),
-    ] = DEFAULT_VISION_MODEL,
+        typer.Option("--model", help="Claude model to use for grading."),
+    ] = DEFAULT_GRADING_MODEL,
     prompt_path: Annotated[
         Optional[Path],
         typer.Option(
@@ -741,7 +744,7 @@ def grading(
     analysis_data = read_json(analysis_json)
     analysis_metadata = analysis_data.get("metadata") if isinstance(analysis_data, dict) else {}
     solution = load_solution(quiz_yaml)
-    client = build_openai_client()
+    client = build_client()
     solution_questions = solution.questions
     labels_map = {qid: entry.get("label", "") for qid, entry in solution_questions.items()}
 
@@ -895,8 +898,8 @@ def grade_one(
     ] = Path("grade.json"),
     model: Annotated[
         str,
-        typer.Option("--model", help="OpenAI text model to use for grading."),
-    ] = DEFAULT_VISION_MODEL,
+        typer.Option("--model", help="Claude text model to use for grading."),
+    ] = DEFAULT_GRADING_MODEL,
 ) -> None:
     """
     Convert a single analysis file into grading results using the LLM.
@@ -904,7 +907,7 @@ def grade_one(
     analysis_data = read_json(analysis_json)
     analysis_metadata = analysis_data.get("metadata") if isinstance(analysis_data, dict) else {}
     solution = load_solution(quiz_yaml)
-    client = build_openai_client()
+    client = build_client()
     grades = run_grading(
         analysis=analysis_data,
         solution=solution,
@@ -1033,8 +1036,8 @@ def feedback(
     ] = None,
     model: Annotated[
         str,
-        typer.Option("--model", help="OpenAI model to use for feedback generation."),
-    ] = DEFAULT_VISION_MODEL,
+        typer.Option("--model", help="Claude model to use for feedback generation."),
+    ] = DEFAULT_FEEDBACK_MODEL,
     prompt_path: Annotated[
         Optional[Path],
         typer.Option(
@@ -1053,7 +1056,7 @@ def feedback(
     Generate a motivational feedback email from a grading file.
     """
     grades = load_grading_file(grading_json)
-    client = build_openai_client()
+    client = build_client()
 
     resolved_name = resolve_student_name(grading_json, grades)
 
@@ -1245,8 +1248,12 @@ def grade(
     ] = None,
     model: Annotated[
         str,
-        typer.Option("--model", help="OpenAI multimodal model (vision + text)."),
+        typer.Option("--model", help="Claude vision model used for the analysis pass."),
     ] = DEFAULT_VISION_MODEL,
+    grading_model: Annotated[
+        str,
+        typer.Option("--grading-model", help="Claude model used for the grading pass."),
+    ] = DEFAULT_GRADING_MODEL,
     report_path: Annotated[
         Optional[Path],
         typer.Option("--report", help="Write a Markdown report at this path."),
@@ -1264,25 +1271,26 @@ def grade(
             readable=True,
         ),
     ] = None,
-    dpi: Annotated[
-        int,
-        typer.Option("--dpi", min=60, max=600, help="Rendering DPI for PDF rasterisation."),
-    ] = 220,
 ) -> None:
     """
     Full pipeline: analysis + grading (with optional report/annotation).
     """
     base_dir = ensure_directory(output)
     analysis_dir = ensure_directory(base_dir / "analysis")
-    try:
-        anchors_model = load_or_extract_anchors(
-            anchors_path=anchors_path,
-            source_pdf=source_pdf,
-        )
-    except ValueError as exc:
-        raise typer.BadParameter(str(exc)) from exc
+    # Anchors are optional, but the annotation step still needs them.
+    anchors_model = None
+    if anchors_path or source_pdf:
+        try:
+            anchors_model = load_or_extract_anchors(
+                anchors_path=anchors_path,
+                source_pdf=source_pdf,
+            )
+        except ValueError as exc:
+            raise typer.BadParameter(str(exc)) from exc
+    if annotate_pdf_flag and anchors_model is None:
+        raise typer.BadParameter("--annotate requires --anchors or --input to locate questions.")
 
-    client = build_openai_client()
+    client = build_client()
     run_analysis(
         responses_pdf=responses_pdf,
         anchors=anchors_model,
@@ -1290,7 +1298,6 @@ def grade(
         client=client,
         model=model,
         prompt_path=prompt_path or PROMPT_PATH,
-        dpi=dpi,
     )
     analysis_json = analysis_dir / "analysis.json"
     analysis_data = read_json(analysis_json)
@@ -1300,7 +1307,7 @@ def grade(
         analysis=analysis_data,
         solution=solution,
         client=client,
-        model=model,
+        model=grading_model,
     )
     obtained, total = compute_points_from_grades(grades, solution)
     grades["_source_analysis"] = str(analysis_json)
