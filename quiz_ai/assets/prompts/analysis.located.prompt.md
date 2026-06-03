@@ -31,6 +31,13 @@ For each question:
 - For MCQ, record **every** printed choice in `choices` with its visible `mark` (`none`, `cross`, `tick`, `circle`, `filled`, `strikethrough`, `erased`, `ambiguous`) — describe the sign, not the intended answer. Preserve printed top-to-bottom order.
 - For open/code questions, transcribe the handwriting faithfully into `handwriting` (including crossed-out text, arrows, side notes) and leave `choices` empty (`[]`).
 - `analysis` must be a neutral, comprehensive summary of all visible marks, strikethroughs, erasures, and any ambiguity.
+- `legibility`: rate how readable the student's handwriting for THIS question is — `high` (clearly readable), `medium` (readable with some effort/guessing), or `low` (hard to read, several words uncertain or illegible). Be honest; this flags answers a human should double-check.
+
+### Transcription rules (important)
+
+- **Transcribe every line, including very short ones.** If the answer is a list of values written one under another (e.g. `bar` / `foo` / `baz` on three lines), record each line — do NOT merge them or drop a short token. A vertically stacked list conveys an order; preserve it line by line.
+- **Strikethroughs and edits = the student's correction.** When the student crosses out text and/or writes a replacement above or beside it, transcribe the FINAL intended version (struck text removed, insertions applied) and additionally describe in `analysis` exactly what was deleted, inserted, or moved. Struck-through printed code lines mean the student removed those lines from their answer.
+- Distinguish the student's actual answer from explanatory prose written alongside it.
 
 ## VISUAL INTERPRETATION RULES
 

@@ -826,6 +826,11 @@ class _Located:
     qid: int
     page_index: int
     marker_y: float  # 0 = top of page, 1 = bottom
+    legibility: str = ""  # "high" | "medium" | "low" | ""
+    kind: str = ""  # "mcq" | "fillin" | "open" | "other" | ""
+
+
+OCR_FLAG_TEXT = "Lecture difficile (à vérifier)"
 
 
 def _items_for_margin(
@@ -836,6 +841,8 @@ def _items_for_margin(
     page_h_mm: float,
     check_svg: Path,
     cross_svg: Path,
+    legibility: str = "",
+    kind: str = "",
 ) -> List[OverlayItem]:
     """
     Build overlay items for one question, laid out in the page's LEFT margin and
@@ -888,7 +895,13 @@ def _items_for_margin(
         have_top_mark = True
 
     # Comment underneath, filling the margin band down to the next question.
+    # Flag low-legibility answers so the teacher double-checks the OCR reading,
+    # even when the answer was scored correct (which is otherwise silent).
     comment_text = fb.comment.strip()
+    # Flag only genuinely hard-to-read answers ("low"); "medium" is ordinary
+    # cursive and would flag almost every open answer (noise).
+    if str(legibility).lower() == "low":
+        comment_text = f"{OCR_FLAG_TEXT}\n{comment_text}".strip() if comment_text else OCR_FLAG_TEXT
     if comment_text:
         comment_top_mm = line_mm - (MARGIN_ICON_SIZE_MM / 2.0 + 1.0 if have_top_mark else 0.0)
         band_bottom_mm = next_line_mm + 2.0
@@ -944,12 +957,26 @@ def _locations_by_id(analysis: Dict[str, object]) -> List[_Located]:
         page_index = location.get("page_index")
         if not isinstance(page_index, int):
             page_index = item.get("page_index")
+        legibility = payload.get("legibility") if isinstance(payload, dict) else ""
+        if not isinstance(legibility, str):
+            legibility = ""
+        kind = payload.get("kind") if isinstance(payload, dict) else ""
+        if not isinstance(kind, str):
+            kind = ""
         try:
             qid = int(qid_raw)  # type: ignore[arg-type]
             page_index = int(page_index)
         except (TypeError, ValueError):
             continue
-        out.append(_Located(qid=qid, page_index=page_index, marker_y=float(marker_y)))
+        out.append(
+            _Located(
+                qid=qid,
+                page_index=page_index,
+                marker_y=float(marker_y),
+                legibility=legibility,
+                kind=kind,
+            )
+        )
     return out
 
 
@@ -1007,6 +1034,8 @@ def annotate_pdf_located(
                     page_h_mm=page_h_mm,
                     check_svg=check_icon,
                     cross_svg=cross_icon,
+                    legibility=loc.legibility,
+                    kind=loc.kind,
                 )
                 if margin_items:
                     items_by_page.setdefault(page_index, []).extend(margin_items)

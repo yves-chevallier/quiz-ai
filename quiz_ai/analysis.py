@@ -576,6 +576,7 @@ def analysis_response_schema_located() -> Dict[str, Any]:
             "handwriting",
             "drawings",
             "analysis",
+            "legibility",
             "location",
         ],
         "additionalProperties": False,
@@ -589,6 +590,7 @@ def analysis_response_schema_located() -> Dict[str, Any]:
             "handwriting": {"type": "string"},
             "drawings": {"type": "string"},
             "analysis": {"type": "string"},
+            "legibility": {"type": "string", "enum": ["high", "medium", "low"]},
             "location": location_schema,
         },
     }
